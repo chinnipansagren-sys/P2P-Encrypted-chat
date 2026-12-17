@@ -1,4 +1,428 @@
-<script>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>P2P E2EE Tunnel Chat</title>
+  <!-- PeerJS 1.5.5 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js"></script>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #2ea043;
+      --accent-hover: #3fb950;
+      --blue: #1f6feb;
+      --blue-hover: #388bfd;
+      --danger: #f85149;
+      --bubble-me: #1f6feb;
+      --bubble-peer: #21262d;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      padding: 16px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 780px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      height: 92vh;
+      max-height: 860px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      position: relative;
+    }
+
+    .header {
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #010409;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .header h1 {
+      font-size: 1rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badges {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      font-size: 0.73rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #21262d;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      font-weight: 600;
+    }
+
+    .badge.connected {
+      background: rgba(46, 160, 67, 0.15);
+      color: #3fb950;
+      border-color: rgba(46, 160, 67, 0.4);
+    }
+
+    .badge.verify {
+      background: rgba(210, 153, 34, 0.15);
+      color: #e3b341;
+      border-color: rgba(210, 153, 34, 0.45);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.08em;
+    }
+
+    .setup-panel {
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border);
+      background: #0d1117;
+      display: grid;
+      gap: 10px;
+    }
+
+    .row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: flex-end;
+    }
+
+    .field-group {
+      flex: 1;
+      min-width: 210px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    label {
+      font-size: 0.72rem;
+      color: var(--muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    input {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 11px;
+      border-radius: 6px;
+      font-size: 0.88rem;
+      outline: none;
+      width: 100%;
+    }
+
+    input:focus {
+      border-color: #58a6ff;
+    }
+
+    input[readonly] {
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      padding: 8px 13px;
+      border-radius: 6px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s;
+      white-space: nowrap;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    button.primary-blue {
+      background: var(--blue);
+    }
+
+    button.primary-blue:hover:not(:disabled) {
+      background: var(--blue-hover);
+    }
+
+    button.secondary {
+      background: #21262d;
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    button.secondary:hover:not(:disabled) {
+      background: #30363d;
+    }
+
+    button.danger {
+      background: rgba(248, 81, 73, 0.15);
+      border: 1px solid rgba(248, 81, 73, 0.4);
+      color: var(--danger);
+    }
+
+    .stage {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .watermark {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      opacity: 0.045;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 28px;
+      padding: 20px;
+      transform: rotate(-18deg) scale(1.2);
+      user-select: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+      color: #e6edf3;
+    }
+
+    .messages {
+      flex: 1;
+      padding: 18px 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+      z-index: 1;
+      user-select: none;
+      -webkit-user-select: none;
+      transition: filter 0.12s ease;
+    }
+
+    .stage.blurred .messages {
+      filter: blur(14px);
+    }
+
+    .privacy-curtain {
+      display: none;
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      background: rgba(13, 17, 23, 0.88);
+      backdrop-filter: blur(8px);
+      justify-content: center;
+      align-items: center;
+      flex-direction: column;
+      gap: 8px;
+      text-align: center;
+      padding: 24px;
+    }
+
+    .stage.blurred .privacy-curtain {
+      display: flex;
+    }
+
+    .system-msg {
+      align-self: center;
+      font-size: 0.77rem;
+      color: var(--muted);
+      background: rgba(139, 148, 158, 0.12);
+      padding: 5px 12px;
+      border-radius: 999px;
+      text-align: center;
+      max-width: 92%;
+    }
+
+    .system-msg.error {
+      color: #ff7b72;
+      background: rgba(248, 81, 73, 0.12);
+      border: 1px solid rgba(248, 81, 73, 0.25);
+    }
+
+    .msg {
+      max-width: 78%;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 0.92rem;
+      line-height: 1.45;
+      word-wrap: break-word;
+    }
+
+    .msg.me {
+      align-self: flex-end;
+      background: var(--bubble-me);
+      color: #fff;
+      border-bottom-right-radius: 3px;
+    }
+
+    .msg.peer {
+      align-self: flex-start;
+      background: var(--bubble-peer);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 3px;
+    }
+
+    .msg img.attachment-img {
+      display: block;
+      max-width: 100%;
+      max-height: 260px;
+      border-radius: 8px;
+      margin-top: 6px;
+      pointer-events: none;
+      -webkit-user-drag: none;
+    }
+
+    .file-card {
+      margin-top: 6px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.25);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.82rem;
+    }
+
+    .file-card a {
+      color: #79c0ff;
+      text-decoration: underline;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .msg-meta {
+      font-size: 0.67rem;
+      opacity: 0.72;
+      margin-top: 4px;
+      text-align: right;
+    }
+
+    .composer {
+      padding: 12px 20px;
+      border-top: 1px solid var(--border);
+      background: #010409;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .composer input[type="text"] {
+      flex: 1;
+    }
+
+    #fileInput {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>🔒 P2P Encrypted Tunnel</h1>
+      <div class="badges">
+        <span id="verifyBadge" class="badge verify" style="display: none;" title="Match this code with your peer">KEY: ------</span>
+        <span id="statusBadge" class="badge">Initializing node...</span>
+        <button type="button" class="danger" id="wipeBtn" title="Wipe messages & disconnect immediately">Wipe</button>
+      </div>
+    </div>
+
+    <div class="setup-panel">
+      <div class="row">
+        <div class="field-group">
+          <label>Your Tunnel ID</label>
+          <div class="row">
+            <input type="text" id="myIdInput" readonly value="Generating..." />
+            <button type="button" class="secondary" id="copyIdBtn" disabled>Copy ID</button>
+            <button type="button" class="primary-blue" id="copyLinkBtn" disabled>Copy Invite Link</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="field-group">
+          <label>Shared Secret Passphrase (AES-256-GCM)</label>
+          <div class="row">
+            <input type="password" id="secretInput" placeholder="Enter or generate a secret passphrase..." autocomplete="off" />
+            <button type="button" class="secondary" id="toggleSecretBtn">Show</button>
+            <button type="button" class="secondary" id="genKeyBtn">Generate Key</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="field-group">
+          <label>Connect to Peer ID</label>
+          <div class="row">
+            <input type="text" id="peerIdInput" placeholder="Paste peer's Tunnel ID or open an invite link..." />
+            <button type="button" id="connectBtn" disabled>Connect</button>
+            <button type="button" class="danger" id="disconnectBtn" disabled>Disconnect</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stage" id="chatStage">
+      <div class="watermark" id="watermark"></div>
+      <div class="privacy-curtain">
+        <strong>🛡️ Privacy Shield Active</strong>
+        <span style="font-size: 0.85rem; color: var(--muted);">Window unfocused — click back into this tab to view messages.</span>
+      </div>
+      <div class="messages" id="messages">
+        <div class="system-msg">Zero database. Direct WebRTC tunnel + AES-256-GCM files & text.</div>
+      </div>
+    </div>
+
+    <form class="composer" id="chatForm">
+      <input type="file" id="fileInput" />
+      <button type="button" class="secondary" id="attachBtn" disabled title="Send encrypted file or image (max 10 MB)">📎 File</button>
+      <input type="text" id="msgInput" placeholder="Set a secret key and connect to a peer..." disabled autocomplete="off" />
+      <button type="submit" id="sendBtn" disabled>Send</button>
+    </form>
+  </div>
+
+  <script>
     const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 
     const statusBadge = document.getElementById('statusBadge');
@@ -248,6 +672,11 @@
     }
 
     function initPeer() {
+      if (typeof Peer === 'undefined') {
+        appendSystemMessage('PeerJS library failed to load. Check your internet connection or ad blocker.', true);
+        return;
+      }
+
       const randomId = 'tnl-' + Math.random().toString(36).substring(2, 9);
       peer = new Peer(randomId, {
         debug: 1,
@@ -510,3 +939,5 @@
     readHashInvite();
     initPeer();
   </script>
+</body>
+</html>
