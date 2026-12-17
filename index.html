@@ -41,15 +41,15 @@
 
     .container {
       width: 100%;
-      max-width: 780px;
+      max-width: 800px;
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 12px;
       overflow: hidden;
       display: flex;
       flex-direction: column;
-      height: 92vh;
-      max-height: 860px;
+      min-height: 92vh;
+      max-height: 900px;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
       position: relative;
     }
@@ -120,7 +120,7 @@
 
     .field-group {
       flex: 1;
-      min-width: 210px;
+      min-width: 190px;
       display: flex;
       flex-direction: column;
       gap: 4px;
@@ -200,12 +200,41 @@
       color: var(--danger);
     }
 
+    .turn-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      background: #12171f;
+      display: grid;
+      gap: 8px;
+    }
+
+    .turn-toggle-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .turn-fields {
+      display: none;
+      gap: 8px;
+      flex-direction: column;
+    }
+
+    .turn-fields.open {
+      display: flex;
+    }
+
     .stage {
       flex: 1;
       position: relative;
       overflow: hidden;
       display: flex;
       flex-direction: column;
+      min-height: 220px;
     }
 
     .watermark {
@@ -391,6 +420,33 @@
         </div>
       </div>
 
+      <div class="turn-box">
+        <div class="turn-toggle-bar">
+          <span id="turnSummary">NAT Relay (TURN): Off (STUN only)</span>
+          <button type="button" class="secondary" id="toggleTurnBtn">Configure TURN</button>
+        </div>
+        <div class="turn-fields" id="turnFields">
+          <div class="row">
+            <div class="field-group">
+              <label>TURN Server URL (e.g. turn:relay.example.com:3478)</label>
+              <input type="text" id="turnUrlInput" placeholder="turn:your-turn-host:3478" autocomplete="off" />
+            </div>
+            <div class="field-group">
+              <label>TURN Username</label>
+              <input type="text" id="turnUserInput" placeholder="username" autocomplete="off" />
+            </div>
+            <div class="field-group">
+              <label>TURN Password / Credential</label>
+              <input type="password" id="turnPassInput" placeholder="password" autocomplete="off" />
+            </div>
+          </div>
+          <div class="row">
+            <button type="button" class="primary-blue" id="saveTurnBtn">Save & Reconnect Node</button>
+            <button type="button" class="secondary" id="clearTurnBtn">Clear TURN</button>
+          </div>
+        </div>
+      </div>
+
       <div class="row">
         <div class="field-group">
           <label>Connect to Peer ID</label>
@@ -424,6 +480,7 @@
 
   <script>
     const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+    const TURN_STORAGE_KEY = 'p2p_tunnel_turn_config_v1';
 
     const statusBadge = document.getElementById('statusBadge');
     const verifyBadge = document.getElementById('verifyBadge');
@@ -434,6 +491,16 @@
     const secretInput = document.getElementById('secretInput');
     const toggleSecretBtn = document.getElementById('toggleSecretBtn');
     const genKeyBtn = document.getElementById('genKeyBtn');
+
+    const turnSummary = document.getElementById('turnSummary');
+    const toggleTurnBtn = document.getElementById('toggleTurnBtn');
+    const turnFields = document.getElementById('turnFields');
+    const turnUrlInput = document.getElementById('turnUrlInput');
+    const turnUserInput = document.getElementById('turnUserInput');
+    const turnPassInput = document.getElementById('turnPassInput');
+    const saveTurnBtn = document.getElementById('saveTurnBtn');
+    const clearTurnBtn = document.getElementById('clearTurnBtn');
+
     const peerIdInput = document.getElementById('peerIdInput');
     const connectBtn = document.getElementById('connectBtn');
     const disconnectBtn = document.getElementById('disconnectBtn');
@@ -451,6 +518,57 @@
     let dialTimeout = null;
     let pendingInvitePeer = null;
     const sessionTag = 'SID-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+
+    function loadTurnConfig() {
+      try {
+        const raw = localStorage.getItem(TURN_STORAGE_KEY);
+        if (!raw) return { urls: '', username: '', credential: '' };
+        const parsed = JSON.parse(raw);
+        return {
+          urls: (parsed.urls || '').trim(),
+          username: (parsed.username || '').trim(),
+          credential: (parsed.credential || '').trim()
+        };
+      } catch {
+        return { urls: '', username: '', credential: '' };
+      }
+    }
+
+    function saveTurnConfigToStorage(cfg) {
+      if (!cfg.urls) {
+        localStorage.removeItem(TURN_STORAGE_KEY);
+      } else {
+        localStorage.setItem(TURN_STORAGE_KEY, JSON.stringify(cfg));
+      }
+    }
+
+    function updateTurnSummaryUI() {
+      const cfg = loadTurnConfig();
+      turnUrlInput.value = cfg.urls;
+      turnUserInput.value = cfg.username;
+      turnPassInput.value = cfg.credential;
+
+      if (cfg.urls) {
+        turnSummary.textContent = `NAT Relay (TURN): Enabled (${cfg.urls})`;
+      } else {
+        turnSummary.textContent = 'NAT Relay (TURN): Off (STUN only)';
+      }
+    }
+
+    function buildIceServers() {
+      const servers = [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ];
+      const cfg = loadTurnConfig();
+      if (cfg.urls) {
+        const turnEntry = { urls: cfg.urls };
+        if (cfg.username) turnEntry.username = cfg.username;
+        if (cfg.credential) turnEntry.credential = cfg.credential;
+        servers.push(turnEntry);
+      }
+      return servers;
+    }
 
     function renderWatermark() {
       const stamp = `${sessionTag} • ${new Date().toLocaleDateString()}`;
@@ -673,18 +791,32 @@
 
     function initPeer() {
       if (typeof Peer === 'undefined') {
-        appendSystemMessage('PeerJS library failed to load. Check your internet connection or ad blocker.', true);
+        appendSystemMessage('PeerJS library failed to load. Check your connection or ad blocker.', true);
         return;
       }
+
+      clearTimeout(dialTimeout);
+      if (activeConn) {
+        activeConn.close();
+        activeConn = null;
+      }
+      if (peer) {
+        peer.destroy();
+        peer = null;
+      }
+
+      myIdInput.value = 'Generating...';
+      copyIdBtn.disabled = true;
+      copyLinkBtn.disabled = true;
+      connectBtn.disabled = true;
+      statusBadge.textContent = 'Initializing node...';
+      statusBadge.classList.remove('connected');
 
       const randomId = 'tnl-' + Math.random().toString(36).substring(2, 9);
       peer = new Peer(randomId, {
         debug: 1,
         config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' }
-          ]
+          iceServers: buildIceServers()
         }
       });
 
@@ -693,7 +825,10 @@
         copyIdBtn.disabled = false;
         copyLinkBtn.disabled = false;
         setConnectedState(false);
-        appendSystemMessage(`Tunnel node active (${id}). Generate or enter a secret passphrase.`);
+        const hasTurn = Boolean(loadTurnConfig().urls);
+        appendSystemMessage(
+          `Tunnel node active (${id}) with ${hasTurn ? 'STUN + TURN relay' : 'STUN only'}.`
+        );
 
         if (pendingInvitePeer && pendingInvitePeer !== id) {
           if (secretInput.value.trim()) {
@@ -715,7 +850,7 @@
 
       peer.on('disconnected', () => {
         appendSystemMessage('Signaling server disconnected. Reconnecting...', true);
-        peer.reconnect();
+        if (peer && !peer.destroyed) peer.reconnect();
       });
 
       peer.on('error', (err) => {
@@ -755,7 +890,7 @@
       dialTimeout = setTimeout(() => {
         if (!conn.open) {
           appendSystemMessage(
-            'Still not connected after 12s. A firewall or mobile carrier NAT may be blocking direct P2P — test one device on Wi-Fi and one on mobile data.',
+            'Connection timed out after 12s. Mobile carrier or strict NAT is blocking direct P2P — configure a TURN server above or test Wi-Fi vs. mobile data.',
             true
           );
           setConnectedState(false);
@@ -812,6 +947,29 @@
         if (!isOutgoing) setConnectedState(false);
       });
     }
+
+    toggleTurnBtn.addEventListener('click', () => {
+      turnFields.classList.toggle('open');
+    });
+
+    saveTurnBtn.addEventListener('click', () => {
+      const cfg = {
+        urls: turnUrlInput.value.trim(),
+        username: turnUserInput.value.trim(),
+        credential: turnPassInput.value.trim()
+      };
+      saveTurnConfigToStorage(cfg);
+      updateTurnSummaryUI();
+      appendSystemMessage('TURN settings saved. Restarting tunnel node...');
+      initPeer();
+    });
+
+    clearTurnBtn.addEventListener('click', () => {
+      saveTurnConfigToStorage({ urls: '', username: '', credential: '' });
+      updateTurnSummaryUI();
+      appendSystemMessage('TURN relay cleared. Restarting tunnel node with STUN only...');
+      initPeer();
+    });
 
     genKeyBtn.addEventListener('click', () => {
       secretInput.value = generateStrongKey();
@@ -936,6 +1094,7 @@
     });
 
     renderWatermark();
+    updateTurnSummaryUI();
     readHashInvite();
     initPeer();
   </script>
